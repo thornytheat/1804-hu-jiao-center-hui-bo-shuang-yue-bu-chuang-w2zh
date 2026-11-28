@@ -10,7 +10,9 @@ from .reach_signals.service import recall_learn_geometry, recall_signal_row, rec
 from .miss_bayes.service import recall_fit, recall_paired, recall_local_sensitivity, recall_measurement_uncertainty, recall_grouped_fit_effects, recall_attribution_breakdown, recall_scored_revisions, recall_low_high_accounts
 from .slot_calibration.service import recall_calibrate, recall_evaluate, recall_benchmark, recall_audit_residuals, recall_reliability_points, recall_choose_operating_threshold
 from .team_mix.service import recall_watch, recall_conditional_population, recall_isolate_mix, recall_paired_historical_reasons, recall_observable_shift_alerts
-from .callback_slots.service import recall_build_plan, recall_judge, recall_affected, recall_reserve_sensitivity, recall_availability_impact
+from .callback_slots.service import (recall_build_plan, recall_judge, recall_affected, recall_reserve_sensitivity,
+                                     recall_availability_impact, recall_offer_support, recall_offers, recall_window_pivot)
+from .callback_slots.windows import recall_normalize_alternatives
 from .contact_log.service import recall_fingerprint
 
 recall_DATA = Path(__file__).resolve().parents[2]/'sample_data'
@@ -40,10 +42,13 @@ class Session:
         baseline = recall_benchmark([row.target for row in recall_training if not row.censored],recall_CLASSIFICATION)
         self.validation = recall_evaluate(recall_paired(self.model,audit_rows),self.calibration,baseline,recall_CLASSIFICATION)
         self.shift = recall_watch(recall_training,tuple(self.live_signals.values()),self.geometry)
+        self.seen_areas = {row.area for row in recall_training}
         self.candidates = tuple(recall_judge(ticket,self.live_signals[ticket.reference],self.calibration,
                                       recall_support_check(self.live_signals[ticket.reference],self.geometry,
-                                                    {row.area for row in recall_training}),self.model)
+                                                    self.seen_areas),self.model)
                                 for ticket in self.replay.live)
+        self.window_support = recall_offer_support(recall_training)
+        self.window_cache = {}
         self.data_key = recall_fingerprint({'payload':self.source.digest,'window':raw_clock,
                                      'estimator':self.model.describe(),'policy':'callbackbench-1'})
 
@@ -70,34 +75,52 @@ class Session:
                 'audited_records':recall_scored_revisions(self.model,self.audit),
                 'conditional_drift':recall_conditional_population(self.shift,self.training,incoming),
                 'composition':recall_isolate_mix(self.training,incoming),
-                'capacity_sensitivity':recall_reserve_sensitivity(self.candidates,recall_BASE_CAPACITY,()),
-                'area_impact':recall_availability_impact(self.candidates,recall_BASE_CAPACITY)}
+                'capacity_sensitivity':recall_reserve_sensitivity(self.candidates,recall_BASE_CAPACITY,(),self.options()),
+                'area_impact':recall_availability_impact(self.candidates,recall_BASE_CAPACITY,self.options())}
 
-    def preview(self, capacity=recall_BASE_CAPACITY, unavailable=()):
-        scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable))}
-        plan = recall_build_plan(self.candidates,capacity,scenario['unavailable'])
+    def options(self, alternatives=()):
+        """Score every requested alternative span once per session, keyed for reuse."""
+        recall_alternatives = recall_normalize_alternatives(alternatives)
+        if not recall_alternatives:
+            return {}
+        if recall_alternatives not in self.window_cache:
+            self.window_cache[recall_alternatives] = recall_offers(self.candidates,self.by_reference,self.model,
+                                                                   self.calibration,self.geometry,self.seen_areas,
+                                                                   self.window_support,recall_alternatives)
+        return self.window_cache[recall_alternatives]
+
+    def preview(self, capacity=recall_BASE_CAPACITY, unavailable=(), alternatives=()):
+        recall_alternatives = recall_normalize_alternatives(alternatives)
+        windows = self.options(recall_alternatives)
+        scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable)),'alternatives':list(recall_alternatives)}
+        plan = recall_build_plan(self.candidates,capacity,scenario['unavailable'],windows)
         key = recall_fingerprint({'source':self.data_key,'scenario':scenario})
         return key, plan, scenario
 
-    def document(self, capacity=recall_BASE_CAPACITY, unavailable=()):
-        key,plan,scenario = self.preview(capacity,unavailable)
-        return {'scenario':scenario,'fingerprint':key,'summary':plan.summary(),
-                'queue':[recall_item.public() for recall_item in plan.queue], 'evidence':self.evidence()}
+    def document(self, capacity=recall_BASE_CAPACITY, unavailable=(), alternatives=()):
+        key,plan,scenario = self.preview(capacity,unavailable,alternatives)
+        report = {'scenario':scenario,'fingerprint':key,'summary':plan.summary(),
+                  'support':self.window_support.public(),
+                  'queue':[recall_item.public() for recall_item in plan.queue], 'evidence':self.evidence()}
+        return report
 
-    def explain(self, reference):
+    def explain(self, reference, alternatives=()):
         source = self.by_reference[reference]
         ticket = next(recall_item for recall_item in self.candidates if recall_item.reference==reference)
+        recall_offer = self.options(alternatives).get(reference)
         return {**ticket.public(),'record':source.public(),
                 'revisions':recall_revision_chain(self.source.rows,reference,self.clock.scored),
                 'sensitivity':recall_local_sensitivity(self.model,self.live_signals[reference]),
                 'measurement_bounds':recall_measurement_uncertainty(self.model,recall_perturbation_paths(source,self.geometry)),
                 'importance':recall_attribution_breakdown(self.model,self.live_signals[reference]),
+                'window':recall_offer.public() if recall_offer else None,
                 'cutoff_transition':recall_cutoff_comparison(self.source.rows,reference,self.clock.calibration_end,self.clock.scored)}
 
     def rejection_manifest(self):
         return [asdict(recall_item) for recall_item in self.source.rejected]
 
-    def difference(self, capacity, unavailable):
-        before = self.preview()[1]
-        after = self.preview(capacity,unavailable)[1]
-        return {'before':before.summary(),'after':after.summary(),'changed':recall_affected(before,after)}
+    def difference(self, capacity, unavailable, alternatives=()):
+        before = self.preview(alternatives=alternatives)[1]
+        after = self.preview(capacity,unavailable,alternatives)[1]
+        return {'before':before.summary(),'after':after.summary(),'changed':recall_affected(before,after),
+                'rewindowed':recall_window_pivot(before,after)}

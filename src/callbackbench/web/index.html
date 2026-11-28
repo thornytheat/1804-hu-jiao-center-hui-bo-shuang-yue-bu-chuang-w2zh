@@ -16,6 +16,7 @@
   <form id="controls" class="tools">
     <label for="capacity">回拨坐席分钟<input id="capacity" type="number" min="0" max="5000" required></label>
     <label for="unavailable">停用分区<select id="unavailable"><option value="">无</option></select></label>
+    <label for="alternatives" title="可填 1–24 的整数，逗号分隔；留空即不改窗">备选时段跨度<input id="alternatives" type="text" inputmode="numeric" placeholder="如 2, 23" pattern="\s*\d{1,2}(\s*,\s*\d{1,2})*\s*"></label>
     <button type="submit" id="preview">重算方案</button>
     <button type="button" class="secondary" id="export">下载 CSV</button>
     <button type="button" class="secondary" id="issue" disabled>签发方案</button>

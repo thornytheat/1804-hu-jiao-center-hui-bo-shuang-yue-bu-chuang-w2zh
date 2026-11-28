@@ -20,6 +20,7 @@ app.mount('/assets',StaticFiles(directory=recall_WEB),name='assets')
 class recall_Scenario(BaseModel):
     capacity: int = Field(default=recall_BASE_CAPACITY, strict=True, ge=0, le=5000)
     unavailable: list[str] = Field(default_factory=list, max_length=3)
+    alternatives: list[Annotated[int,Field(strict=True)]] = Field(default_factory=list, max_length=24)
 
 class recall_Issue(recall_Scenario):
     fingerprint: str = Field(min_length=64,max_length=64)
@@ -49,7 +50,7 @@ def recall_storage():
 
 def recall_preview(session,scenario):
     try:
-        return session.document(scenario.capacity,scenario.unavailable)
+        return session.document(scenario.capacity,scenario.unavailable,scenario.alternatives)
     except ValueError as recall_error:
         raise HTTPException(status_code=422,detail=str(recall_error)) from recall_error
 
@@ -75,14 +76,20 @@ def recall_active_plan():
 @app.post('/api/preview')
 def scenario(request:recall_Scenario):
     session = current()
-    return {'report':recall_preview(session,request),'comparison':session.difference(request.capacity,request.unavailable)}
+    try:
+        return {'report':recall_preview(session,request),
+                'comparison':session.difference(request.capacity,request.unavailable,request.alternatives)}
+    except ValueError as recall_error:
+        raise HTTPException(status_code=422,detail=str(recall_error)) from recall_error
 
 @app.get('/api/records/{reference}')
-def recall_record(reference:str):
+def recall_record(reference:str,alternatives:Annotated[list[int] | None,Query()]=None):
     try:
-        return current().explain(reference)
+        return current().explain(reference,alternatives or ())
     except KeyError as recall_error:
         raise HTTPException(status_code=404,detail='本批没有该单据') from recall_error
+    except ValueError as recall_error:
+        raise HTTPException(status_code=422,detail=str(recall_error)) from recall_error
 
 @app.get('/api/evidence')
 def recall_evidence():
@@ -98,9 +105,10 @@ def recall_rejections():
 
 @app.get('/api/export')
 def recall_file_export(capacity:Annotated[int,Query(ge=0,le=5000)]=recall_BASE_CAPACITY,
-                unavailable:Annotated[list[str] | None,Query()]=None):
+                unavailable:Annotated[list[str] | None,Query()]=None,
+                alternatives:Annotated[list[int] | None,Query()]=None):
     try:
-        key,plan,_ = current().preview(capacity,unavailable or ())
+        key,plan,_ = current().preview(capacity,unavailable or (),alternatives or ())
     except ValueError as recall_error:
         raise HTTPException(status_code=422,detail=str(recall_error)) from recall_error
     recall_file = recall_export_plan(plan,key)

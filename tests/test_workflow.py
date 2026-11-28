@@ -45,3 +45,30 @@ def test_diagnostics_and_records_cite_same_training_window(monkeypatch,tmp_path)
     assert len(recall_horizon['area_impact'])==3
     assert recall_horizon['capacity_sensitivity'][0]['capacity']==0
     assert recall_horizon['timeline']['queued']==recall_horizon['outlier_reasons']['items']
+
+
+def test_api_rewindows_tickets_and_rejects_stale_preview(monkeypatch,tmp_path):
+    monkeypatch.setenv('DECISION_LOG',str(tmp_path/'decisions.db'))
+    recall_client=TestClient(app)
+    recall_body={'capacity':60,'alternatives':[2,23]}
+    recall_response=recall_client.post('/api/preview',json=recall_body)
+    assert recall_response.status_code==200
+    report=recall_response.json()['report']
+    assert report['scenario']['alternatives']==[2,23]
+    assert report['summary']['rewindowed']>0 and report['summary']['reduction']>0
+    recall_scheduled=[row for row in report['queue'] if row['state']=='scheduled' and row['arranged_gap'] is not None]
+    assert recall_scheduled and all(row['window']['selected']['gap']==row['arranged_gap'] for row in recall_scheduled)
+    assert all(row['units']==row['request'] for row in recall_scheduled)
+    recall_manual=[row for row in report['queue'] if row['state']=='manual']
+    assert all(row['window'] is None for row in recall_manual)
+    payload={'capacity':60,'alternatives':[2,23],'fingerprint':report['fingerprint'],
+             'operator':'改窗复核员','key':'rewindow-end-to-end','expected_revision':0}
+    assert recall_client.post('/api/issue',json=payload).status_code==201
+    recall_changed=recall_client.post('/api/preview',json={'capacity':60,'alternatives':[3,22]}).json()['report']
+    stale={**payload,'alternatives':[3,22],'fingerprint':recall_changed['fingerprint'],'key':'rewindow-stale'}
+    recall_reissue=recall_client.post('/api/issue',json=stale)
+    assert recall_reissue.status_code==409
+    assert recall_client.post('/api/preview',json={'capacity':60,'alternatives':[0]}).status_code==422
+    recall_export=recall_client.get('/api/export?capacity=60&alternatives=2&alternatives=23')
+    rows=list(csv.DictReader(StringIO(recall_export.content.decode('utf-8-sig'))))
+    assert {'original_gap','arranged_gap','arranged_prediction','window_reduction'}<=set(rows[0])

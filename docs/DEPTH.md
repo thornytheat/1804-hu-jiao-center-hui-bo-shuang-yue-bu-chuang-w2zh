@@ -10,7 +10,7 @@
 | M4 | miss_bayes · 训练主模型、逐单推断并留存可追溯参数 | 预约回拨单 | `src/callbackbench/miss_bayes/service.py` | `tests/test_miss_bayes.py` |
 | M5 | slot_calibration · 使用独立校准与留出窗，报告区间覆盖和历史基线 | 预约回拨单 | `src/callbackbench/slot_calibration/service.py` | `tests/test_slot_calibration.py` |
 | M6 | team_mix · 按历史分桶和工位构成报告分布变化 | 预约回拨单 | `src/callbackbench/team_mix/service.py` | `tests/test_team_mix.py` |
-| M7 | callback_slots · 按多条状态约束和可用容量形成处置单 | 预约回拨单 | `src/callbackbench/callback_slots/service.py` | `tests/test_callback_slots.py` |
+| M7 | callback_slots · 按多条状态约束和可用容量形成处置单；备选时段改窗 | 预约回拨单 | `src/callbackbench/callback_slots/service.py`、`windows.py` | `tests/test_callback_slots.py`、`tests/test_window_rewindowing.py` |
 | M8 | contact_log · 原子签发、并发拦截和 CSV 守恒导出 | 预约回拨单 | `src/callbackbench/contact_log/service.py` | `tests/test_contact_log.py` |
 
 ## 陷阱登记
@@ -27,6 +27,10 @@
 | TRAP-44 | 分布外警戒转人工 | 显式边界验证与可定位回执 | `src/callbackbench/reach_signals/service.py` | `tests/test_reach_signals.py::test_ood_can_veto_a_high_point_forecast` |
 | TRAP-53 | 逐笔与批量推断一致 | 显式边界验证与可定位回执 | `src/callbackbench/miss_bayes/service.py` | `tests/test_miss_bayes.py::test_batch_and_singleton_agree` |
 | TRAP-54 | 上游变化更新预览指纹 | 显式边界验证与可定位回执 | `src/callbackbench/contact_log/service.py` | `tests/test_contact_log.py::test_changed_input_rejects_old_preview` |
+| TRAP-55 | 备选时段超出历史支持仍占坐席分钟 | 显式边界验证与可定位回执 | `src/callbackbench/callback_slots/windows.py` | `tests/test_window_rewindowing.py::test_unsupported_alternative_occupies_no_seat_minutes` |
+| TRAP-56 | 同一单据多个可行备选被重复排入 | 显式边界验证与可定位回执 | `src/callbackbench/callback_slots/windows.py` | `tests/test_window_rewindowing.py::test_one_feasible_alternative_per_ticket` |
+| TRAP-57 | 晚到记录撑大已封账训练窗的支持范围 | 显式边界验证与可定位回执 | `src/callbackbench/callback_slots/windows.py` | `tests/test_window_rewindowing.py::test_late_delivery_never_widens_the_support_envelope` |
+| TRAP-58 | 改窗备选变化后沿用旧预览 | 显式边界验证与可定位回执 | `src/callbackbench/workflow.py` | `tests/test_window_rewindowing.py::test_changed_preview_invalidates_old_rewindow_preview` |
 
 ## 对账与不变量规则
 

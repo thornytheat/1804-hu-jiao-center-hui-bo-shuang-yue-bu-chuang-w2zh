@@ -28,14 +28,19 @@ async function request(path, options) {
 const post = (path, value) => request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
 const formatted = value => value == null ? '—' : numbers.format(value);
 const forecast = value => catalog.unit === '概率' ? `${formatted(value*100)}%` : formatted(value);
-const inputs = () => ({capacity:Number($('capacity').value),unavailable:$('unavailable').value ? [$('unavailable').value] : []});
+const gaps = () => {
+  const raw = $('alternatives').value.trim();
+  if (!raw) return [];
+  return [...new Set(raw.split(/[,，\s]+/).filter(Boolean).map(Number))].sort((a,b)=>a-b);
+};
+const inputs = () => ({capacity:Number($('capacity').value),unavailable:$('unavailable').value ? [$('unavailable').value] : [],alternatives:gaps()});
 
 function metrics() {
   const {summary,evidence} = active;
   const markers = [[catalog.capacity_label,summary.used + ' / ' + summary.capacity],
     ['排入 / 待复核',(summary.states.scheduled||0)+' / '+(summary.states.manual||0)],
-    ['留出 '+evidence.validation.metric,formatted(evidence.validation.model)],
-    ['交付隔离',evidence.source.rejected+' 筆']];
+    ['改窗 / 降幅',(summary.rewindowed||0)+' / '+forecast(summary.reduction||0)],
+    ['留出 '+evidence.validation.metric,formatted(evidence.validation.model)]];
   $('metrics').replaceChildren(...markers.map(([label,value])=>{
     const item=node('article',undefined,'metric');
     item.append(node('small',label),node('strong',String(value))); return item;
@@ -85,15 +90,30 @@ async function inspect(reference){
   const reasons=entry.resolution.map(code=>reasonLabels[code]||code).join(' · ');
   record.replaceChildren(title,node('p',`${statusLabels[entry.state]} · ${reasons}`));
   const evidence=node('dl',undefined,'evidence-grid');
-  for(const [term,measure] of [[catalog.outcome,forecast(entry.prediction)],['适用区间',entry.band.map(forecast).join('–')],
+  const arranged=entry.state==='scheduled'?entry.arranged_prediction:entry.prediction;
+  for(const [term,measure] of [[catalog.outcome,forecast(arranged)],
+    ...(entry.arranged_gap!=null&&entry.window&&entry.arranged_gap!==entry.window.original_gap
+      ? [['改窗后时段跨度',`${formatted(entry.window.original_gap)} → ${formatted(entry.arranged_gap)} 小时`],
+         ['改窗降幅',forecast(entry.window.reduction)]]
+      : [['时段跨度',entry.window?`${formatted(entry.window.original_gap)} 小时`:'—']]),
+    ['适用区间',entry.band.map(forecast).join('–')],
     ['请求 / 预留',`${entry.request} / ${entry.units}`],['处置窗口',`${entry.deadline} 分钟`]]){
     const group=node('div');group.append(node('dt',term),node('dd',measure));evidence.append(group);
   }
   record.append(evidence);
   const requestNumber=++serial;
   try {
-    const item=await request('/api/records/'+encodeURIComponent(reference));
+    const query=new URLSearchParams();active.scenario.alternatives.forEach(gap=>query.append('alternatives',gap));
+    const tail=query.toString();
+    const item=await request('/api/records/'+encodeURIComponent(reference)+(tail?'?'+tail:''));
     if(requestNumber!==serial)return;
+    if(item.window&&item.window.options.length){
+      const sheet=node('details');sheet.append(node('summary',`备选时段试算（${item.window.options.length}）`));
+      sheet.append(table(['跨度','爽约概率','降幅','可用'],item.window.options.map(option=>[
+        formatted(option.gap),forecast(option.prediction),forecast(option.reduction),
+        option.supported?'可用':(option.reasons.map(code=>reasonLabels[code]||code).join(' / ')||'不可用')])));
+      record.append(sheet);
+    }
     const fields=node('details');fields.append(node('summary','实测与本单模型响应'));
     fields.append(table(['读数','原始值','局部响应'],item.signals.map((field,pos)=>[
       field.field,formatted(field.raw),formatted(item.sensitivity[pos].difference)])));
@@ -105,31 +125,36 @@ async function inspect(reference){
 function charts(){
   if(!active)return;
   draw($('chart'),active,catalog);
-  $('chart-text').textContent=catalog.areas.map(name=>`${name} ${active.summary.by_area[name]} 已预留`).join(' · ');
+  const caption=active.summary.rewindowed?` · ${active.summary.rewindowed} 笔改窗`:'';
+  $('chart-text').textContent=catalog.areas.map(name=>`${name} ${active.summary.by_area[name]} 已预留`).join(' · ')+caption;
   $('chart-legend').textContent=catalog.unit==='概率'?'风险概率与分区':'预测区间与分区';
 }
 function render(report){
   active=report;ready=true;operatorKey='';
   $('issue').disabled=false;$('export').disabled=false;
   $('capacity').value=report.scenario.capacity;$('unavailable').value=report.scenario.unavailable[0]||'';
+  $('alternatives').value=(report.scenario.alternatives||[]).join(', ');
   metrics();renderRows();renderModel();charts();
   inspect(report.queue.some(row=>row.reference===selected)?selected:report.queue[0]?.reference);
 }
-function dirty(){ ready=false;$('issue').disabled=true;$('export').disabled=true;say('容量或分区已变更，请重算方案。'); }
+function dirty(){ ready=false;$('issue').disabled=true;$('export').disabled=true;say('容量、分区或备选时段已变更，请重算方案。'); }
 $('capacity').addEventListener('input',dirty);
 $('unavailable').addEventListener('change',dirty);
+$('alternatives').addEventListener('input',dirty);
 for(const id of ['area','state'])$(id).addEventListener('change',renderRows);
 $('rows').addEventListener('click',event=>inspect(event.target.closest('button')?.dataset.reference));
 $('controls').addEventListener('submit',async event=>{
   event.preventDefault();const button=$('preview');button.disabled=true;
-  $('capacity').disabled=true;$('unavailable').disabled=true;
-  try{const {report,comparison}=await post('/api/preview',inputs());render(report);say(`已重算 · ${comparison.changed.length} 笔变更`);}
-  catch(error){say(error.message,true);}finally{button.disabled=false;$('capacity').disabled=false;$('unavailable').disabled=false;}
+  $('capacity').disabled=true;$('unavailable').disabled=true;$('alternatives').disabled=true;
+  try{const {report,comparison}=await post('/api/preview',inputs());
+    render(report);say(`已重算 · ${comparison.changed.length} 笔状态变更 · ${(report.summary.rewindowed||0)} 笔改窗`);}
+  catch(error){say(error.message,true);}finally{button.disabled=false;$('capacity').disabled=false;$('unavailable').disabled=false;$('alternatives').disabled=false;}
 });
 $('export').addEventListener('click',()=>{
   if(!ready)return;
   const query=new URLSearchParams({capacity:active.scenario.capacity});
   active.scenario.unavailable.forEach(area=>query.append('unavailable',area));
+  (active.scenario.alternatives||[]).forEach(gap=>query.append('alternatives',gap));
   const link=node('a');link.href='/api/export?'+query;link.download='';document.body.append(link);link.click();link.remove();
 });
 $('issue').addEventListener('click',()=>{

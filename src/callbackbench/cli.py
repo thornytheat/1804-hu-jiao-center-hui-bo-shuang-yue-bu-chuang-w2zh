@@ -17,10 +17,12 @@ def recall_main(arguments=None):
         recall_task = recall_actions.add_parser(name)
         recall_task.add_argument('--capacity',type=int,default=recall_BASE_CAPACITY)
         recall_task.add_argument('--unavailable',action='append',default=[])
+        recall_task.add_argument('--alternative',type=int,action='append',default=[])
         if name=='export':
             recall_task.add_argument('destination',type=Path)
     recall_detail = recall_actions.add_parser('record')
     recall_detail.add_argument('reference')
+    recall_detail.add_argument('--alternative',type=int,action='append',default=[])
     recall_config = recall_command.parse_args(arguments)
     try:
         session = Session(recall_config.source,recall_config.clock)
@@ -29,13 +31,13 @@ def recall_main(arguments=None):
         elif recall_config.command=='rejections':
             report=session.rejection_manifest()
         elif recall_config.command=='record':
-            report=session.explain(recall_config.reference)
+            report=session.explain(recall_config.reference,recall_config.alternative)
         elif recall_config.command=='plan':
-            report=session.document(recall_config.capacity,recall_config.unavailable)
+            report=session.document(recall_config.capacity,recall_config.unavailable,recall_config.alternative)
         elif recall_config.command=='compare':
-            report=session.difference(recall_config.capacity,recall_config.unavailable)
+            report=session.difference(recall_config.capacity,recall_config.unavailable,recall_config.alternative)
         else:
-            key,plan,_=session.preview(recall_config.capacity,recall_config.unavailable)
+            key,plan,_=session.preview(recall_config.capacity,recall_config.unavailable,recall_config.alternative)
             recall_export=recall_export_plan(plan,key)
             recall_config.destination.write_bytes(recall_export.contents)
             report={'sha256':recall_export.sha256,'rows':recall_export.row_count,'file':str(recall_config.destination)}
